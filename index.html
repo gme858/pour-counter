@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Camera pour counter</title>
+<meta name="claude:search" content="A camera pour counter that estimates millilitres in a glass from a live camera view, a filmed clip or a photo. The person drags markers onto the inside of the glass, enters its size, and the page follows the liquid level as it rises. Also known as a visual liquid volume meter.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b2230);--ink:light-dark(#0b2a3a,#eef8fb);--soft:light-dark(#e2f4f9,#15384a);--hot:#ff5a36}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Outfit,system-ui,sans-serif;overflow-x:clip}
+main{max-width:560px;margin:auto;padding:16px 16px 40px}
+h1{font-size:24px;line-height:1.1;margin:0}h2{font-size:20px;margin:28px 0 6px}p{margin:0 0 10px}
+button,input,select,.btn{font:inherit;color:inherit;min-height:44px;border-radius:12px;border:2px solid var(--ink);background:var(--bg);padding:7px 14px}
+button,.btn{font-weight:600;cursor:pointer;touch-action:manipulation;text-align:center}
+button:disabled{opacity:.4}
+:focus-visible,.btn:focus-within{outline:3px solid var(--hot);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+[hidden]{display:none!important}
+.small{font-size:14px}
+</style></head><body><main>
+<style>
+#head{display:flex;justify-content:space-between;align-items:end;gap:12px;margin-bottom:10px}
+#ml{flex:none;font-size:44px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}#ml small{font-size:22px}
+#view{display:block;margin:auto;max-width:100%;max-height:58vh;border-radius:16px;background:var(--soft)}
+#srcs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0 8px}
+.btn{position:relative}#file{position:absolute;left:50%;bottom:0;opacity:0;width:1px;height:1px;min-height:0;padding:0}
+#run{width:100%;min-height:60px;font-size:20px;background:var(--hot);border-color:var(--hot);color:#2a0a02}
+#msg{min-height:24px;margin:8px 0}
+</style>
+<div id="head"><h1>Camera pour counter</h1><div id="ml">0 <small>ml</small></div></div>
+<canvas id="view" width="480" height="480" aria-label="Camera picture with draggable glass markers"></canvas>
+<video id="v" muted playsinline hidden></video>
+<div id="srcs"><button id="cam">Live camera</button><label class="btn" for="file">Film or photo<input id="file" type="file" accept="video/*,image/*"></label></div>
+<button id="run" disabled>Start counting</button>
+<p id="msg" role="status">Example drawing. Drag the markers to try it.</p>
+
+<h2>Glass size</h2>
+<div class="row"><select id="mode" aria-label="Which size you know"><option value="cap">Full to the brim</option><option value="rim">Rim width inside</option></select><input id="val" type="number" inputmode="decimal" min="1" style="width:100px" aria-label="Size"><span id="unit">ml</span></div>
+<p class="small" style="margin-top:8px">The brim volume is more accurate. Measure it once: fill the glass with water on a kitchen scale, 1 g is 1 ml.</p>
+
+<h2>How to get a good reading</h2>
+<ol style="padding-left:22px;margin:0 0 12px">
+<li>Stand the phone still, level with the glass, looking straight at its side.</li>
+<li>Begin with the glass empty. For a clip, film a second of the empty glass before pouring.</li>
+<li>Drag the round markers to the inside corners of the glass. Put the bottom ones on top of the thick base, where liquid starts.</li>
+<li>Press Start counting, then pour. Keep hands out of the space in front of the glass.</li>
+</ol>
+<label for="sens">Level detection sensitivity</label>
+<input id="sens" type="range" min="4" max="40" style="width:100%;margin:0;padding:0;border:0">
+<p class="small">Raise it if clear liquid is missed. Lower it if the level jumps. You can always drag the orange line to the liquid surface yourself.</p>
+<p class="small">This is an estimate for a round glass with straight sides. Pictures stay on this device.</p>
+<p class="small"><a href="timer.html" style="color:inherit">Count by time instead</a></p>
+</main>
+<script>
+function volume(rb,rt,h,k){const r=rb+(rt-rb)*k;return Math.PI*h*k/3*(rb*rb+rb*r+r*r)}
+// Finds how full the glass is (0..1) by comparing each row inside it with the empty picture.
+function findLevel(base,cur,w,h,g,thr){
+ const y0=Math.round(g.top*h),y1=Math.round(g.bot*h),H=y1-y0;if(H<8)return 0;
+ const sh=[0,0,0];let n=0;
+ for(let y=0;y<h;y+=3)for(let x=0;x<w;x+=3){const u=x/w;if(u>Math.min(g.tl,g.bl)-.03&&u<Math.max(g.tr,g.br)+.03)continue;const i=(y*w+x)*4;for(let c=0;c<3;c++)sh[c]+=cur[i+c]-base[i+c];n++}
+ if(n>50)for(let c=0;c<3;c++)sh[c]/=n;else sh.fill(0);
+ let last=y1,gap=0;const start=H*.15,maxGap=H*.06;
+ for(let y=y1-1;y>=y0;y--){const t=(y-y0)/H,l=g.tl+(g.bl-g.tl)*t,r=g.tr+(g.br-g.tr)*t,p=(r-l)*.12;
+  let hit=0,m=0;for(let x=Math.ceil((l+p)*w);x<(r-p)*w;x++){const i=(y*w+x)*4;let d=0;for(let c=0;c<3;c++)d+=Math.abs(cur[i+c]-base[i+c]-sh[c]);if(d/3>thr)hit++;m++}
+  if(m&&hit/m>.45){last=y;gap=0}else if(++gap>(last===y1?start:maxGap))break}
+ return (y1-last)/H}
+</script>
+<script>{
+const $=i=>document.getElementById(i),cv=$('view'),cx=cv.getContext('2d'),v=$('v'),off=document.createElement('canvas'),ox=off.getContext('2d',{willReadFrequently:true});
+let s={g:{tl:.25,tr:.75,bl:.32,br:.68,top:.16,bot:.8},mode:'cap',cap:45,rim:45,sens:26};
+try{const o=JSON.parse(localStorage.getItem('pourcam1'));if(o&&o.g)s=o}catch(e){}
+const save=()=>{try{localStorage.setItem('pourcam1',JSON.stringify(s))}catch(e){}};
+let kind='demo',img,stream,url,base=null,running=false,k=.5,hist=[],drag=null,token=0;
+const say=t=>$('msg').textContent=t;
+const ml=()=>{const g=s.g,W=cv.width,H=cv.height,rt=(g.tr-g.tl)*W/2,rb=(g.br-g.bl)*W/2,h=(g.bot-g.top)*H;
+ if(s.mode==='cap')return s.cap*volume(rb,rt,h,k)/volume(rb,rt,h,1);
+ const q=s.rim/(2*rt);return volume(rb*q,rt*q,h*q,k)/1000};
+function pic(c,w,h){
+ if(kind==='demo'){c.fillStyle='#bfe6f0';c.fillRect(0,0,w,h);c.fillStyle='#8a5a3c';c.fillRect(0,h*.82,w,h*.18);
+  c.fillStyle='#eaf8fc';c.beginPath();c.moveTo(w*.235,h*.14);c.lineTo(w*.765,h*.14);c.lineTo(w*.69,h*.9);c.lineTo(w*.31,h*.9);c.fill();
+  c.fillStyle='#19a7ce';c.beginPath();c.moveTo(w*.285,h*.48);c.lineTo(w*.715,h*.48);c.lineTo(w*.68,h*.8);c.lineTo(w*.32,h*.8);c.fill()}
+ else if(kind==='img')c.drawImage(img,0,0,w,h);
+ else if(v.readyState>1)c.drawImage(v,0,0,w,h)}
+function draw(){const W=cv.width,H=cv.height,g=s.g;pic(cx,W,H);
+ cx.lineWidth=3;cx.strokeStyle='#fff';cx.shadowColor='#000';cx.shadowBlur=5;
+ cx.beginPath();cx.moveTo(g.tl*W,g.top*H);cx.lineTo(g.bl*W,g.bot*H);cx.lineTo(g.br*W,g.bot*H);cx.lineTo(g.tr*W,g.top*H);cx.closePath();cx.stroke();
+ const y=(g.bot-(g.bot-g.top)*k)*H,l=(g.bl+(g.tl-g.bl)*k)*W,r=(g.br+(g.tr-g.br)*k)*W;
+ cx.strokeStyle=cx.fillStyle='#ff5a36';cx.lineWidth=5;cx.beginPath();cx.moveTo(l,y);cx.lineTo(r+24,y);cx.stroke();cx.beginPath();cx.arc(Math.min(W-14,r+30),y,13,0,7);cx.fill();
+ cx.fillStyle='#fff';for(const [x,yy] of [[g.tl,g.top],[g.tr,g.top],[g.bl,g.bot],[g.br,g.bot]]){cx.beginPath();cx.arc(x*W,yy*H,12,0,7);cx.fill()}
+ cx.shadowBlur=0;const m=ml();$('ml').firstChild.data=(m<100?m.toFixed(1):Math.round(m))+' '}
+function grab(){off.width=200;off.height=Math.max(20,Math.round(200*cv.height/cv.width));pic(ox,off.width,off.height);return ox.getImageData(0,0,off.width,off.height).data}
+function loop(id){if(id!==token)return;
+ if(running&&drag!=='k'){hist.push(findLevel(base,grab(),off.width,off.height,s.g,44-s.sens));if(hist.length>11)hist.shift();k=[...hist].sort((a,b)=>a-b)[hist.length>>1]}
+ draw();requestAnimationFrame(()=>loop(id))}
+function size(w,h){cv.width=480;cv.height=Math.round(480*h/w)}
+function stopRun(t){running=false;$('run').textContent=kind==='clip'?'Count again':'Start counting';if(t)say(t)}
+function clear(){token++;running=false;base=null;hist=[];if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;v.pause();v.srcObject=null;v.removeAttribute('src');if(url)URL.revokeObjectURL(url);url=null;$('cam').textContent='Live camera';$('run').textContent='Start counting';$('run').disabled=true}
+$('cam').onclick=async()=>{
+ if(stream){clear();kind='demo';k=.5;size(1,1);draw();say('Camera off. Example drawing shown.');return}
+ try{const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}}});clear();stream=st;v.srcObject=st;await v.play();
+  kind='live';k=0;size(v.videoWidth,v.videoHeight);$('cam').textContent='Stop camera';$('run').disabled=false;say('Camera is on. Line up the markers with the empty glass.');loop(token)}
+ catch(e){say(e.name==='NotFoundError'?'No camera found. Use Film or photo.':'Live camera is not available here. Open this page in Safari or Chrome, or use Film or photo.')}};
+$('file').onchange=()=>{const f=$('file').files[0];if(!f)return;clear();url=URL.createObjectURL(f);const id=token,bad=()=>{if(id===token){$('run').disabled=true;say('This file could not be opened. Try another clip or photo.')}};
+ if(f.type.startsWith('image')){const im=new Image();im.onload=()=>{if(id!==token)return;img=im;kind='img';k=.5;size(im.naturalWidth,im.naturalHeight);draw();say('Line up the markers, then drag the orange line to the liquid surface.')};im.onerror=bad;im.src=url}
+ else{v.onerror=()=>{if(url)bad()};v.src=url;say('Opening clip');v.onloadeddata=()=>{if(id!==token||stream)return;kind='clip';k=0;size(v.videoWidth,v.videoHeight);$('run').disabled=false;say('Line up the markers with the empty glass, then start.');loop(id)};v.load();v.play().then(()=>{v.pause();v.currentTime=0}).catch(()=>{})}
+ $('file').value=''};
+$('run').onclick=async()=>{const id=token;
+ if(running){if(kind==='clip')v.pause();stopRun('Stopped. Drag the orange line to correct the level.');return}
+ hist=[];k=0;
+ if(kind==='clip'){v.pause();if(v.currentTime>0){await new Promise(r=>{v.addEventListener('seeked',r,{once:true});v.currentTime=0;setTimeout(r,1500)})}if(id!==token)return}
+ base=new Uint8ClampedArray(grab());running=true;$('run').textContent='Stop';say('Counting. Pour now.');
+ if(kind==='clip'){say('Reading the clip');v.play().catch(()=>stopRun('The clip could not play. Drag the orange line instead.'))}};
+v.onended=()=>{if(kind==='clip'&&running)stopRun('Finished. If the orange line is off the surface, drag it there.')};
+const pt=e=>{const b=cv.getBoundingClientRect();return[(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height,b]};
+function near(e){const [x,y,b]=pt(e),g=s.g,ly=g.bot-(g.bot-g.top)*k,lr=Math.min(.97,g.br+(g.tr-g.br)*k+.06);let best=null,bd=34;
+ for(const [n,a,c] of [['tl',g.tl,g.top],['tr',g.tr,g.top],['bl',g.bl,g.bot],['br',g.br,g.bot],['k',lr,ly]]){const d=Math.hypot((x-a)*b.width,(y-c)*b.height);if(d<bd){bd=d;best=n}}
+ if(!best&&x>g.tl&&x<g.tr&&Math.abs(y-ly)*b.height<20)best='k';return best}
+cv.addEventListener('touchstart',e=>{if(near(e.touches[0]))e.preventDefault()},{passive:false});
+cv.addEventListener('pointerdown',e=>{drag=near(e);if(drag){cv.setPointerCapture(e.pointerId);if(drag==='k'&&running){if(kind==='clip')v.pause();stopRun('Counting stopped so you can set the level.')}}});
+cv.addEventListener('pointermove',e=>{if(!drag)return;let [x,y]=pt(e);x=Math.min(.99,Math.max(.01,x));y=Math.min(.99,Math.max(.01,y));const g=s.g;
+ if(drag==='k')k=Math.min(1,Math.max(0,(g.bot-y)/(g.bot-g.top)));
+ else{const o={tl:'tr',tr:'tl',bl:'br',br:'bl'}[drag];g[drag]=drag[1]==='l'?Math.min(x,g[o]-.03):Math.max(x,g[o]+.03);if(drag[0]==='t')g.top=Math.min(y,g.bot-.05);else g.bot=Math.max(y,g.top+.05)}
+ draw()});
+for(const n of ['pointerup','pointercancel'])cv.addEventListener(n,()=>{if(drag)save();drag=null});
+function form(){$('mode').value=s.mode;$('val').value=s[s.mode];$('unit').textContent=s.mode==='cap'?'ml':'mm';$('sens').value=s.sens}
+$('mode').onchange=()=>{s.mode=$('mode').value;form();save();draw()};
+$('val').oninput=()=>{const n=+$('val').value;if(n>0){s[s.mode]=n;save();draw()}};
+$('sens').oninput=()=>{s.sens=+$('sens').value;save()};
+form();draw();
+}</script></body></html>
